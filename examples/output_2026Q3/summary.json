@@ -1,0 +1,58 @@
+{
+ "devices": 20,
+ "devices_in_use": 20,
+ "days": 92,
+ "online_rate": 0.9891304347826086,
+ "online_rate_flood": 0.9891304347826086,
+ "online_rate_nonflood": null,
+ "flood_days": 92,
+ "smooth_rate": 0.9670496488093463,
+ "smooth_rate_device_mean": 0.9670496488093463,
+ "smooth_rate_pooled": 0.9692960966846317,
+ "complete_rate": 0.9625796178343949,
+ "gross_ratio": 0.0069292333614153325,
+ "gross_count": 329,
+ "expected": 48984,
+ "received": 47480,
+ "task_rate": 0.9655172413793104,
+ "tasks": 58,
+ "offline_hours": 618.6,
+ "invalid_count": 25,
+ "daily_ok_rate": null,
+ "verdict": [
+  {
+   "item": "在线率（汛期）",
+   "actual": 0.9891304347826086,
+   "required": 0.85,
+   "pass": true
+  },
+  {
+   "item": "传输畅通率",
+   "actual": 0.9670496488093463,
+   "required": 0.9,
+   "pass": true
+  },
+  {
+   "item": "粗差比",
+   "actual": 0.0069292333614153325,
+   "required": 0.1,
+   "pass": true
+  },
+  {
+   "item": "作业完成率",
+   "actual": 0.9655172413793104,
+   "required": 0.9,
+   "pass": true
+  }
+ ],
+ "period": "2026 年第三季度",
+ "from": "2026-07-01",
+ "to": "2026-09-30",
+ "preset": "广东",
+ "unknown_devices_in_records": {
+  "DEV999": 1
+ },
+ "unparsed_time_rows": 0,
+ "field_list": 4,
+ "tool": "geohazard-uptime 0.1.0"
+}

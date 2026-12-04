@@ -1,0 +1,52 @@
+{
+ "devices": 20,
+ "devices_in_use": 19,
+ "days": 30,
+ "online_rate": 0.9807017543859649,
+ "online_rate_flood": 0.9807017543859649,
+ "online_rate_nonflood": null,
+ "flood_days": 30,
+ "smooth_rate": 0.9576754385964912,
+ "smooth_rate_device_mean": 0.9576754385964912,
+ "smooth_rate_pooled": 0.9620580808080809,
+ "complete_rate": 0.9555555555555556,
+ "gross_ratio": 0.006758973685937398,
+ "gross_count": 103,
+ "expected": 15840,
+ "received": 15239,
+ "task_rate": 0.9473684210526315,
+ "tasks": 19,
+ "offline_hours": 315.5,
+ "invalid_count": 3,
+ "daily_ok_rate": null,
+ "verdict": [
+  {
+   "item": "在线率（汛期）",
+   "actual": 0.9807017543859649,
+   "required": 0.95,
+   "pass": true
+  },
+  {
+   "item": "传输畅通率",
+   "actual": 0.9576754385964912,
+   "required": 0.9,
+   "pass": true
+  },
+  {
+   "item": "作业完成率",
+   "actual": 0.9473684210526315,
+   "required": 0.9,
+   "pass": true
+  }
+ ],
+ "period": "2026 年 9 月",
+ "from": "2026-09-01",
+ "to": "2026-09-30",
+ "preset": "山东",
+ "unknown_devices_in_records": {
+  "DEV999": 1
+ },
+ "unparsed_time_rows": 0,
+ "field_list": 3,
+ "tool": "geohazard-uptime 0.1.0"
+}

@@ -1,0 +1,44 @@
+{
+ "devices": 8,
+ "devices_in_use": 8,
+ "days": 31,
+ "online_rate": 0.967741935483871,
+ "online_rate_flood": null,
+ "online_rate_nonflood": 0.967741935483871,
+ "flood_days": 0,
+ "smooth_rate": 0.9203629032258065,
+ "smooth_rate_device_mean": 0.9203629032258065,
+ "smooth_rate_pooled": 0.9203629032258065,
+ "complete_rate": 0.9057459677419355,
+ "gross_ratio": 0.01588170865279299,
+ "gross_count": 87,
+ "expected": 5952,
+ "received": 5478,
+ "task_rate": null,
+ "tasks": null,
+ "offline_hours": 257.7,
+ "invalid_count": 49,
+ "daily_ok_rate": 0.8467741935483871,
+ "verdict": [
+  {
+   "item": "到报率",
+   "actual": 0.9203629032258065,
+   "required": 0.95,
+   "pass": false
+  },
+  {
+   "item": "数据异常率",
+   "actual": 0.01588170865279299,
+   "required": 0.1,
+   "pass": true
+  }
+ ],
+ "period": "2026 年 10 月",
+ "from": "2026-10-01",
+ "to": "2026-10-31",
+ "preset": "取水计量",
+ "unknown_devices_in_records": {},
+ "unparsed_time_rows": 0,
+ "field_list": 3,
+ "tool": "geohazard-uptime 0.1.0"
+}
