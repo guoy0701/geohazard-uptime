@@ -20,7 +20,7 @@ import zipfile
 from collections import defaultdict
 from xml.sax.saxutils import escape
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 # ---------------------------------------------------------------- 口径预设
 # 阈值来源见 README“口径从哪来”。各省每年的考核办法会变，以本省当年文件为准，预设只是起点。
@@ -64,6 +64,7 @@ PRESETS = {
         "arrival_counts_invalid": True,   # 到报 = 传到了平台；校验不通过的算到报，另计入异常率
         "gross_jump": False,
         "project": "某县取用水在线计量设施运维项目",
+        "metering_assess": True,          # 出“计量不规范期间核定水量”估算（福建闽水规〔2025〕3号口径）
     },
 }
 
@@ -136,6 +137,9 @@ COLS_DEV = {
     "install_date": ["install_date", "安装日期", "启用日期"],
     "status": ["status", "状态", "在用状态"],
     "remove_date": ["remove_date", "停用日期", "拆除日期"],
+    "capacity_m3d": ["capacity_m3d", "日最大取水能力", "日最大取水能力(m3/d)", "日最大取水量"],
+    "rated_flow_m3h": ["rated_flow_m3h", "额定流量", "额定流量(m3/h)", "水泵额定流量"],
+    "max_hours": ["max_hours", "日最大运行时数", "日最大运行小时"],
 }
 COLS_REC = {
     "device_id": ["device_id", "设备编号", "设备ID", "设备id", "编号"],
@@ -211,6 +215,13 @@ def parse_date(s):
     return parse_time(s).date() if s else None
 
 
+def _num(x):
+    try:
+        return float(x) if x not in (None, "") else None
+    except ValueError:
+        return None
+
+
 def load_devices(path, cfg):
     rows = _map_cols(_open_csv(path), COLS_DEV, path, ["device_id"])
     devs = {}
@@ -234,6 +245,9 @@ def load_devices(path, cfg):
             "install_date": parse_date(r.get("install_date") or ""),
             "remove_date": parse_date(r.get("remove_date") or ""),
             "in_use": not any(x in st for x in ("停用", "拆除", "报废")),
+            "capacity_m3d": _num(r.get("capacity_m3d")),
+            "rated_flow_m3h": _num(r.get("rated_flow_m3h")),
+            "max_hours": _num(r.get("max_hours")),
         }
     return devs
 
@@ -843,6 +857,118 @@ def write_csv(path, head, rows):
         w.writerows(rows)
 
 
+# ---------------------------------------------------------------- 计量不规范期间核定水量估算
+# 口径：福建省水利厅等《取水计量不规范情形下的取水量核定办法（试行）》（闽水规〔2025〕3号，2026-01-16 发布）：
+#   不规范期间取水总量 = 取水户日最大取水能力 × 计量不规范的天数；
+#   设备参数法：日最大取水能力 = Σ(单设备额定流量 × 日最大运行时数)，未纳入在线监测的按 12 小时；
+#   在水行政主管部门规定期限内更换或修复的，不属于核定情形；
+#   已纳入在线监测但未上传有效数据或在线监测时间不足 90 天的，视为未纳入在线监测。
+# 新《水法》（2027-03-22 施行）第八十七条另有罚款。其他省份以本省细则为准，这里只是估算。
+COUNTER_TYPES = ("累计", "水表", "水量")
+
+
+def _capacity(dv):
+    if dv.get("capacity_m3d"):
+        return dv["capacity_m3d"], "设备清单填的日最大取水能力"
+    if dv.get("rated_flow_m3h"):
+        hrs = dv.get("max_hours") or 12.0
+        return dv["rated_flow_m3h"] * hrs, "额定流量 %g m³/h × %g 小时%s" % (
+            dv["rated_flow_m3h"], hrs, "" if dv.get("max_hours") else "（未填运行时数，按福建口径 12 小时）")
+    return None, "未填日最大取水能力或额定流量，只列天数"
+
+
+def metering_assess(devs, recs, daily, d0, d1, cfg):
+    """逐台找“无有效数据日”的连续段，按日最大取水能力估算可能被核定的水量，
+    累计水量表用断报前后读数差估实际取水量。返回行列表。"""
+    deadline = cfg.get("repair_deadline_days")
+    rate = cfg.get("tax_rate")
+    h = int(cfg["day_start_hour"])
+    rows = []
+    for did in sorted(daily):
+        dv = devs[did]
+        days = sorted(d for d, x in daily[did].items() if x["in_use"])
+        if not days:
+            continue
+        bad = [d for d in days if daily[did][d]["sched_rx"] == 0]
+        runs = []
+        for d in bad:
+            if runs and (d - runs[-1][-1]).days == 1:
+                runs[-1].append(d)
+            else:
+                runs.append([d])
+        counted, excused = [], []
+        for r in runs:
+            (excused if deadline is not None and len(r) <= deadline else counted).append(r)
+        n_bad = sum(len(r) for r in counted)
+        cap, cap_note = _capacity(dv)
+        is_counter = any(k in (dv["sensor_type"] or "") for k in COUNTER_TYPES)
+        vals = [(t, v) for (t, kind, v, ok) in recs.get(did, []) if ok and v is not None]
+        actual, how = None, ""
+        if counted and is_counter and vals:
+            tot, ok_all = 0.0, True
+            for r in counted:
+                s, _ = day_window(r[0], h)
+                _, e = day_window(r[-1], h)
+                before = [v for t, v in vals if t < s]
+                after = [v for t, v in vals if t >= e]
+                if before and after and after[0] >= before[-1]:
+                    tot += after[0] - before[-1]
+                else:
+                    ok_all = False
+            if ok_all:
+                actual, how = tot, "断报前后累计读数差"
+            else:
+                use = []
+                for d in days:
+                    if d in bad:
+                        continue
+                    s, e = day_window(d, h)
+                    dvs = [v for t, v in vals if s <= t < e]
+                    if len(dvs) >= 2 and dvs[-1] >= dvs[0]:
+                        use.append(dvs[-1] - dvs[0])
+                if use:
+                    actual, how = sum(use) / len(use) * n_bad, "正常日平均日取水量 × 不规范天数（有断报段缺前后读数）"
+        assessed = cap * n_bad if (cap and n_bad) else (0.0 if cap else None)
+        diff = (assessed - actual) if (assessed is not None and actual is not None) else None
+        inst = dv.get("install_date")
+        short = bool(inst and (d1 - inst).days + 1 < 90)
+        rows.append({
+            "device_id": did, "site": dv["site"], "county": dv["county"],
+            "bad_days": len(bad), "counted_days": n_bad, "excused_days": sum(len(r) for r in excused),
+            "runs": "；".join("%s～%s(%d天)" % (r[0].isoformat(), r[-1].isoformat(), len(r)) for r in counted),
+            "capacity_m3d": cap, "capacity_note": cap_note,
+            "assessed_m3": assessed, "actual_m3": actual, "actual_note": how, "extra_m3": diff,
+            "extra_tax": (diff * rate) if (diff is not None and rate) else None,
+            "short_90d": short,
+        })
+    return rows
+
+
+def metering_blocks(rows, cfg):
+    B = [("h", 2, "附：计量不规范期间核定水量估算（福建闽水规〔2025〕3号口径）")]
+    dl = cfg.get("repair_deadline_days")
+    B.append(("p", "按福建《取水计量不规范情形下的取水量核定办法（试行）》：不规范期间取水总量＝日最大取水能力×计量不规范的天数，"
+              "核定水量用于缴纳水资源税；在水行政主管部门规定期限内修复的不属于核定情形。新《水法》2027-03-22 起施行，"
+              "第八十七条对在线计量设施运行不正常另有罚款。本表把“当天没有一条有效定时数据”的统计日算作可能被认定的不规范日，"
+              "%s。这只是估算，是否认定、按哪种方法核定以主管部门为准，其他省份以本省细则为准。" % (
+                  ("连续 %d 天以内的断报按限期内修复处理、不计入" % dl) if dl is not None else "没有设置修复期限（--repair-days），所有无数据日都计入")))
+    flag = [r for r in rows if r["counted_days"] or r["short_90d"]]
+    if not flag:
+        B.append(("p", "本期没有无有效数据的统计日。"))
+        return B
+    f = lambda x: "-" if x is None else ("%.0f" % x)
+    B.append(("table", ["设备编号", "点位", "计入天数", "断报时段", "日最大取水能力(m³/d)", "可能核定水量(m³)", "估计实际取水(m³)", "多核定(m³)", "多交税(元)"],
+              [[r["device_id"], r["site"], r["counted_days"], r["runs"] or "-", f(r["capacity_m3d"]), f(r["assessed_m3"]),
+                f(r["actual_m3"]), f(r["extra_m3"]), f(r["extra_tax"])] for r in flag], "附表 计量不规范期间核定水量估算"))
+    notes = ["%s：%s" % (r["device_id"], r["capacity_note"]) for r in flag if r["capacity_m3d"] is None or "12 小时" in r["capacity_note"]]
+    notes += ["%s：实际取水按%s估算" % (r["device_id"], r["actual_note"]) for r in flag if r["actual_note"]]
+    notes += ["%s：投运不足 90 天，福建口径视为未纳入在线监测" % r["device_id"] for r in flag if r["short_90d"]]
+    if notes:
+        B.append(("p", "说明：" + "；".join(notes) + "。"))
+    B.append(("p", "建议：把每次断报的报修时间、修复时间和主管部门规定的修复期限留档；累计水量表断报恢复后第一时间核对读数，用前后读数差证明实际取水量。"))
+    return B
+
+
 def run(args):
     cfg = load_config(args.config, args.preset)
     if args.flood_season:
@@ -863,6 +989,14 @@ def run(args):
     blocks, tot, fl = build_report(devs, daily, kind, d0, d1, label, cfg, tasks, project)
     if clip_note:
         blocks.insert(2, ("p", "注意：" + clip_note))
+    if getattr(args, "tax_rate", None) is not None:
+        cfg["tax_rate"] = args.tax_rate
+    if getattr(args, "repair_days", None) is not None:
+        cfg["repair_deadline_days"] = args.repair_days
+    meter = None
+    if cfg.get("metering_assess") or getattr(args, "assess", False):
+        meter = metering_assess(devs, recs, daily, d0, d1, cfg)
+        blocks += metering_blocks(meter, cfg)
     os.makedirs(args.out, exist_ok=True)
     md = to_markdown(blocks)
     with open(os.path.join(args.out, "report.md"), "w", encoding="utf-8") as f:
@@ -880,9 +1014,19 @@ def run(args):
                              x["expected"], x["received"], x["gross"], x["offline_min"]])
     write_csv(os.path.join(args.out, "device_daily.csv"),
               ["设备编号", "区县", "设备类型", "统计日", "在线", "定时应收", "定时实收", "粗差", "掉线(分钟)"], rows)
+    if meter is not None:
+        write_csv(os.path.join(args.out, "metering_assess.csv"),
+                  ["设备编号", "点位", "区县", "无有效数据天数", "计入天数", "限期内修复天数", "断报时段", "日最大取水能力(m3/d)", "能力来源",
+                   "可能核定水量(m3)", "估计实际取水(m3)", "实际取水估算方法", "多核定(m3)", "多交税(元)", "投运不足90天"],
+                  [[r["device_id"], r["site"], r["county"], r["bad_days"], r["counted_days"], r["excused_days"], r["runs"],
+                    r["capacity_m3d"], r["capacity_note"], r["assessed_m3"], r["actual_m3"], r["actual_note"], r["extra_m3"],
+                    r["extra_tax"], "是" if r["short_90d"] else "否"] for r in meter])
     summ = {k: v for k, v in tot.items() if k != "daily_online"}
     summ["verdict"] = [{"item": relabel(n, cfg), "actual": a, "required": b, "pass": ok} for n, a, b, ok in tot["verdict"]]
     summ.update({"period": label, "from": d0.isoformat(), "to": d1.isoformat(), "preset": cfg["preset"],
+                 "metering": ({"devices_flagged": sum(1 for r in meter if r["counted_days"]),
+                               "assessed_m3": sum(r["assessed_m3"] or 0 for r in meter),
+                               "extra_m3": sum(r["extra_m3"] or 0 for r in meter)} if meter is not None else None),
                  "unknown_devices_in_records": unknown, "unparsed_time_rows": bad, "field_list": len(fl), "tool": "geohazard-uptime " + VERSION})
     with open(os.path.join(args.out, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summ, f, ensure_ascii=False, indent=1)
@@ -911,6 +1055,9 @@ def main(argv=None):
     ap.add_argument("--no-clip", action="store_true", help="不按导出数据的起止日期收窄统计期")
     ap.add_argument("--project", help="报告标题里的项目名（默认按口径预设）")
     ap.add_argument("--out", default="geohazard-report", help="输出目录")
+    ap.add_argument("--assess", action="store_true", help="出计量不规范期间核定水量估算（取水计量预设默认就出）")
+    ap.add_argument("--tax-rate", type=float, help="水资源税税额（元/m³），填了就估算多交的税")
+    ap.add_argument("--repair-days", type=int, help="主管部门规定的修复期限（天）：连续断报不超过这个天数的按限期内修复，不计入核定")
     ap.add_argument("--version", action="version", version=VERSION)
     return run(ap.parse_args(argv))
 

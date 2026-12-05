@@ -125,9 +125,9 @@ def make_water(out=os.path.join(HERE, "water_demo"), seed=20261001):
     devs = []
     for i in range(8):
         devs.append({"设备编号": "QS%02d" % (i + 1), "点位": "虚构取水户%d" % (i + 1), "设备类型": "累计水量",
-                     "区县": ["东乡", "西乡"][i % 2], "定时间隔": 60, "状态": "在用"})
+                     "区县": ["东乡", "西乡"][i % 2], "定时间隔": 60, "状态": "在用", "日最大取水能力": 600})
     with open(os.path.join(out, "devices.csv"), "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, ["设备编号", "点位", "设备类型", "区县", "定时间隔", "状态"])
+        w = csv.DictWriter(f, ["设备编号", "点位", "设备类型", "区县", "定时间隔", "状态", "日最大取水能力"])
         w.writeheader()
         w.writerows(devs)
     d0 = dt.datetime(2026, 10, 1, 8)
@@ -146,6 +146,8 @@ def make_water(out=os.path.join(HERE, "water_demo"), seed=20261001):
                 if did == "QS08" and rnd.random() < 0.12:
                     v, ok = (-1.0, 1) if rnd.random() < 0.5 else (round(total, 1), 0)
                 rows.append([did, (t + dt.timedelta(seconds=rnd.randint(0, 120))).strftime("%Y-%m-%d %H:%M:%S"), "定时", v, ok])
+            else:
+                total += 12.0 if 6 <= t.hour <= 22 else 2.0   # 没传上来，表照样走字（不消耗随机数，其他数字不变）
             t += dt.timedelta(minutes=60)
     with open(os.path.join(out, "records.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)

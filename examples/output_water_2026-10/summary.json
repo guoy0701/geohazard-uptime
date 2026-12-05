@@ -37,8 +37,13 @@
  "from": "2026-10-01",
  "to": "2026-10-31",
  "preset": "取水计量",
+ "metering": {
+  "devices_flagged": 1,
+  "assessed_m3": 4800.0,
+  "extra_m3": 2996.0999999999913
+ },
  "unknown_devices_in_records": {},
  "unparsed_time_rows": 0,
  "field_list": 3,
- "tool": "geohazard-uptime 0.1.0"
+ "tool": "geohazard-uptime 0.2.0"
 }

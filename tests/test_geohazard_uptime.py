@@ -374,3 +374,84 @@ class TestEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMetering(Base):
+    """计量不规范期间核定水量估算（福建闽水规〔2025〕3号口径）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = G.load_config(preset="取水计量")
+
+    def _counter(self, did, days, skip, per_hour=10.0, start=1000.0):
+        rows, v = [], start
+        for d in days:
+            for row in hourly(did, d):
+                v += per_hour
+                if d not in skip:
+                    row[3] = round(v, 1)
+                    rows.append(row)
+        return rows
+
+    def test_gap_assessed_by_capacity_and_counter_diff(self):
+        days = [D + dt.timedelta(days=i) for i in range(10)]
+        skip = set(days[3:6])                      # 1-08～1-10 三天没数据
+        devs = self.dev([["W1", "某厂", "累计水量", "东乡", 60, 5000]],
+                        head=("设备编号", "点位", "设备类型", "区县", "定时间隔", "日最大取水能力"))
+        recs, _, _ = self.rec(devs, self._counter("W1", days, skip))
+        daily = G.daily_stats(devs, recs, days[0], days[-1], self.cfg)
+        self.cfg["tax_rate"] = 0.5
+        r = G.metering_assess(devs, recs, daily, days[0], days[-1], self.cfg)[0]
+        self.assertEqual(r["counted_days"], 3)
+        self.assertAlmostEqual(r["assessed_m3"], 15000.0)
+        # 断报 72 小时，每小时 10 m³；读数差跨越 73 个整点（前一条是断报前最后一条）
+        self.assertAlmostEqual(r["actual_m3"], 730.0, places=1)
+        self.assertAlmostEqual(r["extra_m3"], 15000.0 - 730.0, places=1)
+        self.assertAlmostEqual(r["extra_tax"], (15000.0 - 730.0) * 0.5, places=1)
+        self.assertIn("2027-01-08～2027-01-10(3天)", r["runs"])
+
+    def test_repair_deadline_excuses_short_gaps(self):
+        days = [D + dt.timedelta(days=i) for i in range(10)]
+        skip = {days[2], days[6], days[7], days[8]}   # 一段 1 天、一段 3 天
+        devs = self.dev([["W1", "某厂", "累计水量", "东乡", 60, 5000]],
+                        head=("设备编号", "点位", "设备类型", "区县", "定时间隔", "日最大取水能力"))
+        recs, _, _ = self.rec(devs, self._counter("W1", days, skip))
+        daily = G.daily_stats(devs, recs, days[0], days[-1], self.cfg)
+        self.cfg["repair_deadline_days"] = 2
+        r = G.metering_assess(devs, recs, daily, days[0], days[-1], self.cfg)[0]
+        self.assertEqual(r["bad_days"], 4)
+        self.assertEqual(r["excused_days"], 1)
+        self.assertEqual(r["counted_days"], 3)
+
+    def test_rated_flow_defaults_to_12_hours(self):
+        days = [D + dt.timedelta(days=i) for i in range(5)]
+        devs = self.dev([["W2", "某井", "瞬时流量", "西乡", 60, 40]],
+                        head=("设备编号", "点位", "设备类型", "区县", "定时间隔", "额定流量"))
+        recs, _, _ = self.rec(devs, [r for d in days if d != days[1] for r in hourly("W2", d, v=30.0)])
+        daily = G.daily_stats(devs, recs, days[0], days[-1], self.cfg)
+        r = G.metering_assess(devs, recs, daily, days[0], days[-1], self.cfg)[0]
+        self.assertAlmostEqual(r["capacity_m3d"], 480.0)
+        self.assertIn("12 小时", r["capacity_note"])
+        self.assertAlmostEqual(r["assessed_m3"], 480.0)
+        self.assertIsNone(r["actual_m3"])            # 不是累计表，不估实际
+
+    def test_water_demo_outputs_assessment(self):
+        import make_examples
+        wd = make_examples.make_water(os.path.join(self.tmp, "water"))
+        out = os.path.join(self.tmp, "out_water")
+        G.main(["--devices", os.path.join(wd, "devices.csv"), "--records", os.path.join(wd, "records.csv"),
+                "--period", "2026-10", "--preset", "取水计量", "--out", out, "--tax-rate", "0.4"])
+        md = rd(os.path.join(out, "report.md"))
+        self.assertIn("计量不规范期间核定水量估算", md)
+        self.assertIn("闽水规〔2025〕3号", md)
+        self.assertTrue(os.path.exists(os.path.join(out, "metering_assess.csv")))
+        self.assertIn("metering", rj(os.path.join(out, "summary.json")))
+
+    def test_not_in_standard_preset(self):
+        import make_examples
+        wd = make_examples.make_water(os.path.join(self.tmp, "water2"))
+        out = os.path.join(self.tmp, "out_std")
+        G.main(["--devices", os.path.join(wd, "devices.csv"), "--records", os.path.join(wd, "records.csv"),
+                "--period", "2026-10", "--out", out])
+        self.assertNotIn("核定水量", rd(os.path.join(out, "report.md")))
+        self.assertFalse(os.path.exists(os.path.join(out, "metering_assess.csv")))
